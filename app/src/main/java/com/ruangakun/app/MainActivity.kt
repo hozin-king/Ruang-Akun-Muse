@@ -51,6 +51,8 @@ class MainActivity : FragmentActivity() {
 
     var accounts by mutableStateOf(listOf<Account>())
         private set
+    var favorites by mutableStateOf(setOf<String>())
+        private set
     var currentId by mutableStateOf<String?>(null)
         private set
     var locked by mutableStateOf(false)
@@ -89,6 +91,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         store = AccountStore(this)
         accounts = store.load()
+        favorites = store.favorites
         lockEnabled = store.lockEnabled
         locked = lockEnabled
         applySecureFlag()
@@ -179,8 +182,17 @@ class MainActivity : FragmentActivity() {
     fun renameAccount(id: String, name: String) =
         update(accounts.map { if (it.id == id) it.copy(name = name.trim().take(30)) else it })
 
+    fun toggleFavorite(id: String) {
+        store.setFavorite(id, id !in favorites)
+        favorites = store.favorites
+    }
+
     fun deleteAccount(id: String) {
         if (currentId == id) currentId = null
+        if (id in favorites) {
+            store.setFavorite(id, false)
+            favorites = store.favorites
+        }
         update(accounts.filterNot { it.id == id })
         Notifications.cancel(this, id)
         ShortcutManagerCompat.removeLongLivedShortcuts(this, listOf(id))
