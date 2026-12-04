@@ -50,19 +50,30 @@ object WebScripts {
             window.__ruangFetch(a.href, a.getAttribute('download'));
           }, true);
 
-          // Jawaban selesai: tombol Stop pernah ada, lalu hilang 2x pengecekan
-          var busy = false, gone = 0;
-          setInterval(function () {
+          // Jawaban selesai: tombol Stop pernah ada, lalu hilang.
+          // MutationObserver: deteksi instan saat tombol muncul/hilang,
+          // tanpa polling tiap detik. Debounce 2 detik: tombol yang sempat
+          // hilang sesaat saat halaman re-render tidak langsung dianggap selesai.
+          var busy = false, goneTimer = null;
+          function checkStop() {
             var stop = document.querySelector(
               'button[aria-label*="stop" i], button[aria-label*="berhenti" i]');
             if (stop) {
+              if (goneTimer) { clearTimeout(goneTimer); goneTimer = null; }
               if (!busy) { busy = true; send({ type: 'busy' }); }
-              gone = 0;
-            } else if (busy && ++gone >= 2) {
-              busy = false; gone = 0;
-              send({ type: 'done' });
+            } else if (busy && !goneTimer) {
+              goneTimer = setTimeout(function () {
+                goneTimer = null;
+                busy = false;
+                send({ type: 'done' });
+              }, 2000);
             }
-          }, 1000);
+          }
+          new MutationObserver(checkStop).observe(document, {
+            childList: true, subtree: true,
+            attributes: true, attributeFilter: ['aria-label']
+          });
+          checkStop();
         })();
     """.trimIndent()
 }
