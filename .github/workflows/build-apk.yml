@@ -3,8 +3,14 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+
+# Satu run aktif per branch; run lama batal otomatis saat ada push baru.
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: true
+
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,7 +25,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build debug APK
         if: env.KEYSTORE_BASE64 == ''
-        run: bash ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          bash ./gradlew assembleDebug
       - name: Build release APK (kunci tetap)
         if: env.KEYSTORE_BASE64 != ''
         env:
@@ -27,9 +35,44 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          chmod +x gradlew
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/app.keystore"
           KEYSTORE_FILE="$RUNNER_TEMP/app.keystore" bash ./gradlew assembleRelease
       - uses: actions/upload-artifact@v4
         with:
           name: apk
           path: app/build/outputs/apk/**/*.apk
+
+      - name: Baca versionName
+        id: version
+        run: |
+          VERSION=$(grep -m1 'versionName' app/build.gradle.kts | grep -oP "versionName\s*=\s*[\"']\K[^\"']+")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Versi: $VERSION"
+
+      - name: Buat tag v<versionName> (kalau belum ada)
+        run: |
+          TAG="v${{ steps.version.outputs.version }}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG sudah ada, lanjut."
+          else
+            git tag "$TAG"
+            git push origin "$TAG"
+          fi
+
+      - name: Siapkan APK rilis (nama benar, bukan app-debug)
+        run: |
+          APK=$(ls app/build/outputs/apk/*/app-*.apk | head -n 1)
+          cp "$APK" "Ruang-Akun-v${{ steps.version.outputs.version }}.apk"
+          ls -la Ruang-Akun-v*.apk
+
+      - name: Buat GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: Ruang Akun v${{ steps.version.outputs.version }}
+          body: |
+            Ruang Akun v${{ steps.version.outputs.version }} — beberapa akun Muse (muse.ai) dalam satu aplikasi, sesi login terpisah.
+
+            v0.2: titik status akun di daftar (hijau saat Muse menjawab), cari akun + pin favorit, deteksi selesai jawab lebih cepat (MutationObserver), tema Istana Virtual, perbaikan anti-crash saat data akun corrupt.
+          files: Ruang-Akun-v${{ steps.version.outputs.version }}.apk
