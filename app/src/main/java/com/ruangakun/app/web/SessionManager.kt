@@ -16,6 +16,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -46,6 +49,10 @@ class SessionManager(
 
     private val live = LinkedHashMap<String, WebView>(16, 0.75f, true)
     private val busy = mutableSetOf<String>()
+
+    /** Id akun yang sedang dijawab Muse — dibaca AppRoot untuk titik status. */
+    var busyIds by mutableStateOf(setOf<String>())
+        private set
     private val io = Executors.newSingleThreadExecutor()
     private var currentId: String? = null
 
@@ -101,6 +108,7 @@ class SessionManager(
 
     private fun close(id: String) {
         busy.remove(id)
+        busyIds = busy.toSet()
         val view = live.remove(id) ?: return
         host.removeView(view)
         view.destroy()
@@ -186,9 +194,13 @@ class SessionManager(
     private fun onMessage(id: String, raw: String) {
         val json = runCatching { JSONObject(raw) }.getOrNull() ?: return
         when (json.optString("type")) {
-            "busy" -> busy.add(id)
+            "busy" -> {
+                busy.add(id)
+                busyIds = busy.toSet()
+            }
             "done" -> {
                 busy.remove(id)
+                busyIds = busy.toSet()
                 onReplyDone(id)
             }
             "error" -> toast(json.optString("message", "Download gagal"))
