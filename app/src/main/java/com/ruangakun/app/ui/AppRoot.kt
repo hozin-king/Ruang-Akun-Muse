@@ -1,9 +1,9 @@
 package com.ruangakun.app.ui
 
-import android.os.Build
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -14,9 +14,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -34,15 +36,67 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.ruangakun.app.MainActivity
 import com.ruangakun.app.data.Account
 
+// Istana Virtual: token warna dari ui-redesign-istana-virtual.md
+// (bg #0D1017, kartu #161B21, aksen teal #05C5C0; varian terang selaras).
+private val IstanaTeal = Color(0xFF05C5C0)
+private val IstanaTealDark = Color(0xFF05A8A3) // teal lebih gelap, kontras di tema terang
+private val IstanaGreen = Color(0xFF16B783)
+private val IstanaCyan = Color(0xFF07C2AF)
+
+private val IstanaDarkColors = darkColorScheme(
+    primary = IstanaTeal,
+    onPrimary = Color(0xFF0D1017),
+    primaryContainer = IstanaTeal,
+    onPrimaryContainer = Color(0xFF0D1017),
+    secondary = IstanaCyan,
+    onSecondary = Color(0xFF0D1017),
+    tertiary = IstanaGreen,
+    background = Color(0xFF0D1017),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF171A21),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF15181F),
+    onSurfaceVariant = Color(0xFFCBD2DA),
+    surfaceContainerLow = Color(0xFF15181F),
+    surfaceContainer = Color(0xFF1E2128),
+    surfaceContainerHigh = Color(0xFF161B21),
+    surfaceContainerHighest = Color(0xFF1E2128),
+    outline = Color(0xFF2A2D34),
+    outlineVariant = Color(0xFF2A2D34),
+)
+
+private val IstanaLightColors = lightColorScheme(
+    primary = IstanaTealDark,
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = IstanaTeal,
+    onPrimaryContainer = Color(0xFF0D1017),
+    secondary = IstanaCyan,
+    onSecondary = Color(0xFFFFFFFF),
+    tertiary = IstanaGreen,
+    background = Color(0xFFF4F6F8),
+    onBackground = Color(0xFF0D1017),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF0D1017),
+    surfaceVariant = Color(0xFFECEFF1),
+    onSurfaceVariant = Color(0xFF3A4149),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFF2F4F6),
+    surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFE8EBEE),
+    outline = Color(0xFFC9CFD6),
+    outlineVariant = Color(0xFFE2E6EB),
+)
+
+/** Warna titik status akun (sama seperti Multi Account Pro). */
+private val StatusBusy = Color(0xFF4CAF50)
+private val StatusIdle = Color(0xFF9E9E9E)
+
+/** Warna bintang favorit (teal Istana). */
+private val StarFavorite = Color(0xFF05C5C0)
+
 @Composable
 private fun AppTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val context = LocalContext.current
-    val colors = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> darkColorScheme()
-        else -> lightColorScheme()
-    }
+    val colors = if (isSystemInDarkTheme()) IstanaDarkColors else IstanaLightColors
     MaterialTheme(colorScheme = colors, content = content)
 }
 
@@ -102,7 +156,14 @@ private fun HomeScreen(app: MainActivity) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Account?>(null) }
     var deleting by remember { mutableStateOf<Account?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    // Titik status ikut berubah saat Muse mulai/selesai menjawab (busyIds State).
+    val busyIds = app.sessions?.busyIds ?: emptySet()
+    // Favorit selalu di atas (sortedWith stabil: urutan lain tidak berubah).
+    val visible = app.accounts
+        .filter { it.name.contains(query, ignoreCase = true) }
+        .sortedWith(compareByDescending { app.favorites.contains(it.id) })
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -130,24 +191,72 @@ private fun HomeScreen(app: MainActivity) {
     ) { padding ->
         Column(Modifier.padding(padding)) {
             SharedBanner(app)
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                placeholder = { Text("Cari akun...") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    { IconButton({ query = "" }) { Icon(Icons.Filled.Clear, "Hapus pencarian") } }
+                } else {
+                    null
+                },
+                singleLine = true,
+            )
             if (app.accounts.isEmpty()) {
                 Message("Belum ada akun. Ketuk \"Tambah akun\" untuk mulai.")
+            } else if (visible.isEmpty()) {
+                Message("Tidak ada akun bernama \"$query\".")
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(app.accounts, key = { it.id }) { account ->
+                    items(visible, key = { it.id }) { account ->
+                        val isFav = app.favorites.contains(account.id)
                         var menu by remember { mutableStateOf(false) }
                         ElevatedCard(onClick = { app.open(account.id) }) {
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                leadingContent = { Avatar(account.name) },
-                                headlineContent = { Text(account.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                leadingContent = {
+                                    Box(Modifier.size(44.dp)) {
+                                        Avatar(account.name)
+                                        // Titik status: hijau saat Muse sedang menjawab, abu-abu jika tidak.
+                                        Box(
+                                            Modifier.align(Alignment.BottomEnd).size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(if (busyIds.contains(account.id)) StatusBusy else StatusIdle)
+                                                .border(2.dp, MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape),
+                                        )
+                                    }
+                                },
+                                headlineContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            account.name,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (isFav) {
+                                            Icon(
+                                                Icons.Filled.Star,
+                                                contentDescription = "Favorit",
+                                                modifier = Modifier.size(16.dp).padding(start = 4.dp),
+                                                tint = StarFavorite,
+                                            )
+                                        }
+                                    }
+                                },
                                 trailingContent = {
                                     Box {
                                         IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, "Opsi akun") }
                                         DropdownMenu(menu, { menu = false }) {
+                                            DropdownMenuItem(
+                                                { Text(if (isFav) "Lepas pin" else "Pin ke atas") },
+                                                { menu = false; app.toggleFavorite(account.id) },
+                                            )
                                             DropdownMenuItem({ Text("Ubah nama") }, { menu = false; renaming = account })
                                             DropdownMenuItem({ Text("Hapus") }, { menu = false; deleting = account })
                                         }
